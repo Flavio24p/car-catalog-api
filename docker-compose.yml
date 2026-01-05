@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:16
+    container_name: car_catalog_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: car_catalog
+    ports:
+      - "5433:5432"
+    volumes:
+      - car_catalog_pgdata:/var/lib/postgresql/data
+
+volumes:
+  car_catalog_pgdata:

@@ -1,0 +1,257 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+//
+// ENUMS
+//
+enum FuelType {
+  PETROL
+  DIESEL
+  LPG
+  CNG
+  HYBRID
+  PHEV
+  ELECTRIC
+  HYDROGEN
+}
+
+enum BodyType {
+  HATCHBACK
+  SEDAN
+  SUV
+  COUPE
+  CONVERTIBLE
+  WAGON
+  VAN
+  PICKUP
+  MPV
+  OTHER
+}
+
+enum Drivetrain {
+  FWD
+  RWD
+  AWD
+  FOUR_X_FOUR
+}
+
+enum TransmissionType {
+  MANUAL
+  AUTOMATIC
+  CVT
+  DCT
+  SINGLE_SPEED
+  OTHER
+}
+
+enum Market {
+  GLOBAL
+  EU
+  US
+  UK
+  JP
+  AU
+  OTHER
+}
+
+//
+// CORE ENTITIES
+//
+model Make {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  country   String?
+  priority  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  models Model[]
+  trims  Trim[]
+
+  @@index([priority, name])
+  @@index([name])
+}
+
+model Model {
+  id        String   @id @default(cuid())
+  makeId    String
+  name      String
+  slug      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  make        Make         @relation(fields: [makeId], references: [id], onDelete: Cascade)
+  generations Generation[]
+  trims       Trim[]
+
+  // Unique per make (Toyota -> Corolla)
+  @@unique([makeId, slug])
+  @@index([makeId])
+  @@index([name])
+}
+
+model Generation {
+  id        String   @id @default(cuid())
+  modelId   String
+  name      String? // e.g. "Mk7", "E210", "F30"
+  slug      String
+  code      String? // manufacturer code if you have it
+  yearStart Int?
+  yearEnd   Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  model Model  @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  trims Trim[]
+
+  @@unique([modelId, slug])
+  @@index([modelId])
+  @@index([yearStart, yearEnd])
+}
+
+//
+// TRIM / VERSION
+// This is the main searchable catalog item.
+//
+model Trim {
+  id String @id @default(cuid())
+
+  makeId       String
+  modelId      String
+  generationId String?
+
+  name String // e.g. "1.6 TDI Comfortline"
+  slug String // per model unique
+
+  market Market @default(GLOBAL)
+
+  // year range for availability
+  yearStart Int?
+  yearEnd   Int?
+
+  bodyType BodyType?
+  doors    Int?
+
+  // For fast text search (you can build this during ingestion)
+  // Example: "volkswagen golf mk7 1.6 tdi comfortline 2015 2017"
+  searchText String?
+
+  // Flexible long-tail specs (dimensions, torque, trunk, battery kWh, etc.)
+  specs Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  make       Make        @relation(fields: [makeId], references: [id])
+  model      Model       @relation(fields: [modelId], references: [id])
+  generation Generation? @relation(fields: [generationId], references: [id])
+
+  powertrains TrimPowertrain[]
+
+  // Uniqueness + navigation
+  @@unique([modelId, slug])
+  @@index([makeId])
+  @@index([modelId])
+  @@index([generationId])
+  @@index([market])
+  @@index([bodyType])
+  @@index([yearStart, yearEnd])
+  // Common query shape: /trims?make=...&model=...&year=...&bodyType=...&market=...
+  @@index([makeId, modelId, market])
+  @@index([makeId, modelId, bodyType])
+}
+
+//
+// POWERTRAIN
+//
+model Powertrain {
+  id String @id @default(cuid())
+
+  // common categorization
+  fuelType   FuelType
+  isElectric Boolean  @default(false)
+
+  // ICE fields
+  engineCode     String?
+  displacementCc Int?
+  cylinders      Int?
+  aspiration     String? // e.g. "NA", "Turbo", "TwinTurbo"
+
+  // EV fields
+  batteryKwhCenti Int?
+
+  // Output
+  powerKw  Int?
+  powerHp  Int?
+  torqueNm Int?
+
+  drivetrain       Drivetrain?
+  transmissionType TransmissionType?
+
+  // Flexible extra details
+  specs Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  trims TrimPowertrain[]
+
+  // Indexes for filters like fuelType=electric, power range, etc.
+  @@index([fuelType])
+  @@index([isElectric])
+  @@index([drivetrain])
+  @@index([transmissionType])
+  @@index([powerHp])
+  @@index([displacementCc])
+  @@index([batteryKwhCenti])
+}
+
+//
+// JOIN TABLE: a Trim can have multiple powertrains (different engines)
+// and a powertrain can belong to many trims.
+//
+model TrimPowertrain {
+  trimId       String
+  powertrainId String
+
+  // optional: mark primary/default config
+  isPrimary Boolean @default(false)
+
+  trim       Trim       @relation(fields: [trimId], references: [id], onDelete: Cascade)
+  powertrain Powertrain @relation(fields: [powertrainId], references: [id], onDelete: Cascade)
+
+  @@id([trimId, powertrainId])
+  @@index([powertrainId])
+  @@index([trimId])
+}
+
+//
+// OPTIONAL but VERY useful for ingestion & updates
+//
+model ImportBatch {
+  id          String   @id @default(cuid())
+  source      String // e.g. "client_csv", "provider_x"
+  description String?
+  createdAt   DateTime @default(now())
+
+  rawRecords RawImportRecord[]
+}
+
+model RawImportRecord {
+  id            String   @id @default(cuid())
+  importBatchId String
+  sourceId      String? // original id if provided by source
+  payload       Json // raw row/doc
+  createdAt     DateTime @default(now())
+
+  importBatch ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
+
+  @@index([importBatchId])
+  @@index([sourceId])
+}
